@@ -1,0 +1,13 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: vllm-gemma4-service
+spec:
+ # matches label in deployment
+  selector:
+    app: gemma4
+  ports:
+    - protocol: TCP
+      port: 80         # Host port
+      targetPort: 8000 # port vLLM is listening on inside the pod
+  type: LoadBalancer

@@ -1,0 +1,22 @@
+apiVersion: flux-framework.org/v1alpha2
+kind: MiniCluster
+metadata:
+  name: flux-sample
+spec:
+  size: 1
+  interactive: true
+  flux:
+    container:
+      image: ghcr.io/converged-computing/flux-view-ubuntu:tag-focal
+  containers:
+  - image: ghcr.io/converged-computing/usernetes-amd:lammps-flux
+    commands:
+      pre: |
+        echo "Regenerated resources"
+        # /mnt/flux/config/etc/flux/system/
+        flux R encode --hosts=${hosts} --cores=0-47 --gpu=0-7 > ${configroot}/etc/flux/system/R
+        cat ${configroot}/etc/flux/system/R
+        export CUDA_VISIBLE_DEVICES=0,1,2,3,4,5,6,7
+    resources:
+      limits:
+        amd.com/gpu: "8"

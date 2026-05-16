@@ -1,0 +1,55 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: vllm-gemma4
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: gemma4
+  template:
+    metadata:
+      labels:
+        app: gemma4
+    spec:
+      containers:
+      - name: vllm
+        image: vllm/vllm-openai:latest # Use CUDA image
+        args:
+        - "google/gemma-4-31B-it"
+        - "--tensor-parallel-size"
+        - "4"
+        - "--gpu-memory-utilization"
+        - "0.95"
+        - "--max-model-len"
+        - "32768"
+        - "--enable-prefix-caching"
+        - "--enable-auto-tool-choice"
+        - "--max-num-batched-tokens"
+        - "4096"
+        - "--reasoning-parser"
+        - "gemma4"
+        - "--tool-call-parser"
+        - "gemma4"
+        - "--port"
+        - "8000"
+        env:
+        - name: HF_HUB_OFFLING
+          value: "0"
+        - name: HF_TOKEN
+          valueFrom:
+            secretKeyRef:
+              name: hf-token
+              key: token
+        resources:
+          limits:
+            nvidia.com/gpu: 4
+        ports:
+        - containerPort: 8000
+        volumeMounts:
+        - mountPath: /dev/shm
+          name: dshm
+      volumes:
+      - name: dshm
+        emptyDir:
+          medium: Memory

@@ -1,0 +1,65 @@
+FROM rocm/dev-ubuntu-20.04:5.4 AS builder
+
+# docker build -f Dockerfile.lammps -t ghcr.io/converged-computing/usernetes-amd:lammps .
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    PATH=/opt/rocm/bin:/opt/rocm/llvm/bin:$PATH \
+    OMPI_CXX=hipcc \
+    OMPI_CC=clang
+
+# 1. Clean up and install build essentials
+RUN rm -f /etc/apt/sources.list.d/*.list && \
+    apt-get update && apt-get install -y --no-install-recommends \
+    git cmake build-essential openmpi-bin libopenmpi-dev libnuma-dev libomp-dev
+
+# 2. Patch the AMD Linker Bug (Overwriting the broken/missing stub)
+RUN CLANG_DIR=$(clang -print-resource-dir) && \
+    mkdir -p $CLANG_DIR/lib/linux && \
+    ln -sf $(gcc -print-libgcc-file-name) $CLANG_DIR/lib/linux/libclang_rt.builtins-x86_64.a
+
+WORKDIR /tmp
+RUN git clone -b stable_2Aug2023 --depth 1 https://github.com/lammps/lammps.git && \
+    cd lammps && mkdir build && cd build && \
+    cmake ../cmake \
+        -DCMAKE_CXX_COMPILER=hipcc \
+        -DCMAKE_C_COMPILER=clang \
+        # --- THE NUCLEAR OPTION: MANUALLY DEFINE MPI ---
+        -DPKG_MPI=ON \
+        -DMPI_CXX_COMPILER=mpicxx \
+        -DMPI_C_COMPILER=mpicc \
+        -DMPI_CXX_SKIP_ADHOC_TESTS=TRUE \
+        -DMPI_C_SKIP_ADHOC_TESTS=TRUE \
+        # -----------------------------------------------
+        -DPKG_REAXFF=ON \
+        -DPKG_KOKKOS=ON \
+        -DKokkos_ENABLE_HIP=ON \
+        -DKokkos_ENABLE_SERIAL=ON \
+        -DKokkos_ARCH_NAVI21=ON \
+        -DCMAKE_INSTALL_PREFIX=/usr/local \
+    && make -j$(nproc) \
+    && make install
+
+FROM ubuntu:20.04
+
+ENV ROCM_PATH=/opt/rocm \
+    PATH=/opt/rocm/bin:$PATH \
+    LD_LIBRARY_PATH=/opt/rocm/lib:/opt/rocm/lib64 \
+    HSA_OVERRIDE_GFX_VERSION=10.3.0
+
+COPY cspca.llnl.gov.cer.pem /usr/local/share/ca-certificates/
+COPY cspca.cer.pem /usr/local/share/ca-certificates/
+COPY PAN-cspca.llnl.gov.crt /usr/local/share/ca-certificates/
+RUN apt-get update && apt-get install -y ca-certificates && update-ca-certificates && apt-get clean
+
+# runtime dependencies
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    openmpi-bin libnuma1 libtinfo5 libelf1 libomp5 libdrm2 libdrm-amdgpu1 \
+    && apt-get clean && rm -rf /var/lib/apt/lists/* && \
+    ln -s /usr/lib/llvm-10/lib/libomp.so.5 /usr/lib/libomp.so
+
+COPY --from=builder /usr/local/bin/lmp /usr/local/bin/lmp
+COPY --from=builder /opt/rocm/lib/*.so* /opt/rocm/lib/
+COPY --from=builder /opt/rocm/amdgcn /opt/rocm/amdgcn
+COPY --from=builder /tmp/lammps/examples /code/examples
+
+WORKDIR /code/examples/reaxff/HNS
